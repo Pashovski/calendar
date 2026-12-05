@@ -1,100 +1,65 @@
-import { ref, computed } from 'vue'
-import { formatRange, parseLocalDate } from '@/lib/dates'
-import {
-  apartmentForWeek,
-  advance as advanceState,
-  setApartmentForWeek,
-  INITIAL_STATE,
-  type RotationState,
-} from '@/lib/rotation'
+import { computed, shallowRef } from 'vue'
+import { currentWeekStart, formatRange, toISODate } from '@/lib/dates'
+import { apartmentForWeek, setApartmentForWeek, type RotationState } from '@/lib/rotation'
+import { loadState, saveState, type StorageLike } from '@/lib/storage'
+import { useToday } from './useClock'
 
-const STORAGE_KEY = 'garbage-app-state'
-
-function freshInitial(): RotationState {
-  return {
-    rotation: [...INITIAL_STATE.rotation],
-    schedule: { ...INITIAL_STATE.schedule },
-    currentWeekStart: INITIAL_STATE.currentWeekStart,
+/** `localStorage`, or null where the browser blocks or lacks it. */
+function browserStorage(): StorageLike | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
   }
 }
 
-function load(): RotationState {
-  const raw = localStorage.getItem(STORAGE_KEY)
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as Partial<RotationState>
-      if (
-        parsed &&
-        Array.isArray(parsed.rotation) &&
-        parsed.schedule &&
-        typeof parsed.currentWeekStart === 'string'
-      ) {
-        return parsed as RotationState
-      }
-    } catch {
-      // corrupted — fall through to seed
-    }
+/**
+ * The building's swaps exist only in this browser's storage, so ask the
+ * browser not to clear it when space runs short. Only when running as the
+ * installed app: there it is granted quietly, whereas a plain browser tab may
+ * show a permission prompt. Purely best-effort; any failure is ignored.
+ */
+function requestDurableStorage(): void {
+  try {
+    const installed = ['fullscreen', 'standalone'].some(
+      (mode) => matchMedia(`(display-mode: ${mode})`).matches,
+    )
+    if (installed) void navigator.storage?.persist?.().catch(() => undefined)
+  } catch {
+    // Not supported here: nothing to do.
   }
-  const seed = freshInitial()
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(seed))
-  return seed
 }
 
-function save(state: RotationState) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-}
-
-function isoFromDate(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
-}
-
-const state = ref<RotationState>(load())
+const storage = browserStorage()
+const state = shallowRef<RotationState>(loadState(storage))
+requestDurableStorage()
 
 export function useRotation() {
-  const today = computed(() => new Date())
+  const today = useToday()
 
-  const weekStart = computed(() => parseLocalDate(state.value.currentWeekStart))
+  /** The Saturday that starts the week we are in right now. */
+  const weekStart = computed(() => currentWeekStart(today.value))
 
-  const apartment = computed(() =>
-    apartmentForWeek(state.value, state.value.currentWeekStart),
-  )
+  const apartment = computed(() => apartmentForWeek(state.value, toISODate(weekStart.value)))
 
   const weekRange = computed(() => formatRange(weekStart.value))
 
-  const nextApartment = computed(() => {
-    const next = advanceState(state.value, today.value)
-    return apartmentForWeek(next, next.currentWeekStart)
-  })
-
-  function advance() {
-    state.value = advanceState(state.value, today.value)
-    save(state.value)
+  function apartmentFor(week: Date): number {
+    return apartmentForWeek(state.value, toISODate(week))
   }
 
-  function setApartment(apt: number) {
-    setApartmentForWeek(state.value, state.value.currentWeekStart, apt)
-    save(state.value)
-  }
-
-  function setApartmentForWeekDate(weekStart: Date, apt: number) {
-    setApartmentForWeek(state.value, isoFromDate(weekStart), apt)
-    save(state.value)
-  }
-
-  function apartmentForWeekDate(s: RotationState, weekStart: Date): number {
-    return apartmentForWeek(s, isoFromDate(weekStart))
+  function setApartmentFor(week: Date, apt: number): void {
+    state.value = setApartmentForWeek(state.value, toISODate(week), apt)
+    saveState(storage, state.value)
   }
 
   return {
     state,
+    today,
+    weekStart,
     apartment,
     weekRange,
-    weekStart,
-    nextApartment,
-    advance,
-    setApartment,
-    setApartmentForWeek: setApartmentForWeekDate,
-    apartmentForWeek: apartmentForWeekDate,
+    apartmentFor,
+    setApartmentFor,
   }
 }

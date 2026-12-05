@@ -1,86 +1,89 @@
-import { currentWeekStart, weeksBetween, parseLocalDate } from './dates'
+import { parseLocalDate, weeksBetween } from './dates'
 
 export const DEFAULT_ROTATION = [1, 2, 3, 4, 5, 7, 8] as const
 
+/**
+ * The week the rotation is counted from: Saturday 2026-04-11 was apartment 7's.
+ */
+export const SEED_ANCHOR = { weekStart: '2026-04-11', apartment: 7 } as const
+
+/**
+ * Whose week it is, for every week, is a function of two things only:
+ *
+ *  - the rotation, counted from `anchor` — who is on duty when nobody has
+ *    changed anything; and
+ *  - `overrides` — the weeks somebody deliberately gave to another apartment.
+ *
+ * There is no "current week" in here. The week on show comes from the clock,
+ * so the board cannot run ahead of the calendar or fall behind it.
+ */
 export interface RotationState {
+  version: 2
+  /** Apartments in duty order. */
   rotation: number[]
-  schedule: Record<string, number>
-  currentWeekStart: string
+  /** "In the week starting this Saturday, this apartment was on duty." */
+  anchor: { weekStart: string; apartment: number }
+  /** One-week swaps, keyed by the week's Saturday (YYYY-MM-DD). */
+  overrides: Record<string, number>
 }
 
-export const INITIAL_STATE: RotationState = {
-  rotation: [...DEFAULT_ROTATION],
-  schedule: { '2026-04-11': 7 },
-  currentWeekStart: '2026-04-18',
+export function initialState(): RotationState {
+  return {
+    version: 2,
+    rotation: [...DEFAULT_ROTATION],
+    anchor: { ...SEED_ANCHOR },
+    overrides: {},
+  }
 }
 
-function isoFromDate(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+/** A usable rotation: a non-empty list of distinct whole numbers. */
+export function validRotation(value: unknown): number[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null
+  if (!value.every((n) => Number.isInteger(n))) return null
+  if (new Set(value).size !== value.length) return null
+  return [...value]
+}
+
+/** Modulo that stays non-negative for negative `n`. */
+export function mod(n: number, m: number): number {
+  return ((n % m) + m) % m
 }
 
 /**
- * Returns the apartment on duty for the given week-start ISO.
- * If the week is already scheduled, returns it verbatim. Otherwise
- * computes it by walking from the nearest scheduled week along the
- * rotation, writes the result into schedule, and returns it.
+ * The apartment the rotation alone gives the week starting `weekStartISO`,
+ * ignoring swaps.
+ */
+export function baseApartment(state: RotationState, weekStartISO: string): number {
+  const { rotation, anchor } = state
+  const weeks = weeksBetween(parseLocalDate(anchor.weekStart), parseLocalDate(weekStartISO))
+  const anchorIndex = Math.max(0, rotation.indexOf(anchor.apartment))
+  return rotation[mod(anchorIndex + weeks, rotation.length)]
+}
+
+/**
+ * The apartment on duty for the week starting `weekStartISO`: the swap if one
+ * was set for that week, otherwise the rotation. Reads only; never writes.
  */
 export function apartmentForWeek(state: RotationState, weekStartISO: string): number {
-  const existing = state.schedule[weekStartISO]
-  if (existing !== undefined) return existing
-
-  const keys = Object.keys(state.schedule)
-  if (keys.length === 0) {
-    throw new Error('schedule is empty — cannot lazy-fill')
-  }
-
-  const target = parseLocalDate(weekStartISO)
-  let nearestISO = keys[0]
-  let nearestAbs = Math.abs(weeksBetween(parseLocalDate(nearestISO), target))
-  for (const k of keys) {
-    const abs = Math.abs(weeksBetween(parseLocalDate(k), target))
-    if (abs < nearestAbs) {
-      nearestISO = k
-      nearestAbs = abs
-    }
-  }
-
-  const offset = weeksBetween(parseLocalDate(nearestISO), target)
-  const nearestApt = state.schedule[nearestISO]
-  const nearestIdx = state.rotation.indexOf(nearestApt)
-  const len = state.rotation.length
-  const idx = ((nearestIdx + offset) % len + len) % len
-  const apt = state.rotation[idx]
-  state.schedule[weekStartISO] = apt
-  return apt
+  const swapped = state.overrides[weekStartISO]
+  return swapped !== undefined ? swapped : baseApartment(state, weekStartISO)
 }
 
 /**
- * Moves currentWeekStart forward by one week. If the pointer lags
- * behind the real current week, snap to the real current week first,
- * then advance.
+ * Returns a new state in which one week belongs to `apt`. No other week
+ * changes, whichever weeks have or have not been looked at before. Picking
+ * the apartment the rotation would have given anyway removes the swap.
  */
-export function advance(state: RotationState, today: Date = new Date()): RotationState {
-  const realCurrentISO = isoFromDate(currentWeekStart(today))
-  const pointerDate = parseLocalDate(state.currentWeekStart)
-  const realCurrentDate = parseLocalDate(realCurrentISO)
-
-  const basisISO = pointerDate < realCurrentDate ? realCurrentISO : state.currentWeekStart
-  const basisDate = parseLocalDate(basisISO)
-  const nextDate = new Date(basisDate)
-  nextDate.setDate(nextDate.getDate() + 7)
-
-  return {
-    rotation: state.rotation,
-    schedule: state.schedule,
-    currentWeekStart: isoFromDate(nextDate),
+export function setApartmentForWeek(
+  state: RotationState,
+  weekStartISO: string,
+  apt: number,
+): RotationState {
+  const overrides = { ...state.overrides }
+  if (apt === baseApartment(state, weekStartISO)) {
+    delete overrides[weekStartISO]
+  } else {
+    overrides[weekStartISO] = apt
   }
-}
-
-/**
- * Writes a single entry into the schedule. Does not cascade to any
- * other week — adjacent scheduled entries are left untouched.
- */
-export function setApartmentForWeek(state: RotationState, weekStartISO: string, apt: number): void {
-  state.schedule[weekStartISO] = apt
+  return { ...state, overrides }
 }

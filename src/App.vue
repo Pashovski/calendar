@@ -1,43 +1,28 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRotation } from '@/composables/useRotation'
 import { currentWeekStart } from '@/lib/dates'
 import HandDrawnCircle from '@/components/HandDrawnCircle.vue'
 import ApartmentPicker from '@/components/ApartmentPicker.vue'
 import { RESIDENTS } from '@/lib/residents'
 
+// The card shows the week the calendar says we are in. `today` changes at
+// midnight, and everything below that reads it re-renders by itself.
 const {
   state,
+  today,
   apartment,
   weekRange,
   weekStart,
-  nextApartment,
-  advance,
-  setApartmentForWeek,
-  apartmentForWeek,
+  apartmentFor,
+  setApartmentFor,
 } = useRotation()
 
-// --- advance confirmation ---
-const confirming = ref(false)
-
-function handleAdvance() {
-  confirming.value = true
-}
-
-function confirmAdvance() {
-  advance()
-  confirming.value = false
-}
-
-function cancelAdvance() {
-  confirming.value = false
-}
-
-// --- apartment picker (shared between home card long-press and calendar taps) ---
+// --- apartment picker (shared between home card tap and calendar taps) ---
 const pickerWeek = ref<Date | null>(null)
 
 const pickerCurrentApt = computed(() =>
-  pickerWeek.value ? apartmentForWeek(state.value, pickerWeek.value) : 0,
+  pickerWeek.value ? apartmentFor(pickerWeek.value) : 0,
 )
 
 function openPicker(ws: Date) {
@@ -46,7 +31,7 @@ function openPicker(ws: Date) {
 
 function onPickerSelect(apt: number) {
   if (pickerWeek.value) {
-    setApartmentForWeek(pickerWeek.value, apt)
+    setApartmentFor(pickerWeek.value, apt)
   }
   pickerWeek.value = null
 }
@@ -91,9 +76,15 @@ function onWeekTap(ws: Date) {
 const buildStamp = `v1 \u00b7 ${__BUILD_DATE__}`
 
 // --- calendar ---
-const now = new Date()
-const viewYear = ref(now.getFullYear())
-const viewMonth = ref(now.getMonth())
+// Opens on the current month, and comes back to it whenever the date changes,
+// so a board left on another month is right again by the next morning.
+const viewYear = ref(today.value.getFullYear())
+const viewMonth = ref(today.value.getMonth())
+
+watch(today, (date) => {
+  viewYear.value = date.getFullYear()
+  viewMonth.value = date.getMonth()
+})
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -123,9 +114,9 @@ const weeks = computed((): CalendarWeek[] => {
   const startDow = firstOfMonth.getDay()
   const daysInMonth = new Date(year, month + 1, 0).getDate()
 
-  const today = new Date()
-  const todayKey = `${today.getFullYear()}-${today.getMonth()}-${today.getDate()}`
-  const thisWeekStart = currentWeekStart(today)
+  const now = today.value
+  const todayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`
+  const thisWeekStart = currentWeekStart(now)
 
   const flat: CalendarCell[] = []
 
@@ -138,7 +129,7 @@ const weeks = computed((): CalendarWeek[] => {
       date: dayOfMonth,
       inMonth,
       isToday: inMonth && key === todayKey,
-      apartment: isDutyDay ? apartmentForWeek(state.value, ws) : null,
+      apartment: isDutyDay ? apartmentFor(ws) : null,
       currentWeek: ws.getTime() === thisWeekStart.getTime(),
     }
   }
@@ -269,20 +260,6 @@ function nextMonth() {
       @select="onPickerSelect"
       @cancel="onPickerCancel"
     />
-
-    <!-- Advance button -->
-    <div class="advance">
-      <div v-if="!confirming">
-        <button class="advance-btn" @click.stop="handleAdvance">
-          Mark week complete &rarr;
-        </button>
-      </div>
-      <div v-else class="confirm-group">
-        <p class="confirm-text">Pass the torch to apt {{ nextApartment }}?</p>
-        <button class="advance-btn advance-btn--confirm" @click.stop="confirmAdvance">Yes, advance</button>
-        <button class="advance-btn advance-btn--cancel" @click.stop="cancelAdvance">Cancel</button>
-      </div>
-    </div>
 
     <!-- Calendar card -->
     <div class="paper-card calendar-card">
@@ -462,64 +439,9 @@ function nextMonth() {
   margin-top: 0.25rem;
 }
 
-/* ========== Advance button ========== */
-.advance {
-  position: relative;
-  z-index: 1;
-  text-align: center;
-  margin: 1rem 0 1.25rem;
-}
-
-.advance-btn {
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--color-ink);
-  background: var(--color-paper);
-  border: 1px solid var(--color-corkboard-dark);
-  border-radius: 3px;
-  padding: 0.55rem 1.2rem;
-  cursor: pointer;
-  box-shadow: 0 1px 3px var(--color-shadow);
-  transition: background-color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.advance-btn:hover {
-  background: var(--color-paper-warm);
-  box-shadow: 0 2px 5px var(--color-shadow-strong);
-}
-
-.advance-btn:active {
-  box-shadow: 0 0 2px var(--color-shadow);
-}
-
-.advance-btn--confirm {
-  color: var(--color-oxblood);
-  border-color: var(--color-oxblood);
-}
-
-.advance-btn--cancel {
-  color: var(--color-ink-muted);
-}
-
-.confirm-group {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 0.4rem;
-}
-
-.confirm-text {
-  font-family: var(--font-mono);
-  font-size: 0.8rem;
-  color: var(--color-ink-muted);
-  margin-bottom: 0.15rem;
-}
-
 /* ========== Calendar card ========== */
 .calendar-card {
+  margin-top: 1.5rem;
   padding: 1.75rem 1rem 1.25rem;
 }
 
