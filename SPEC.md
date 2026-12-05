@@ -1,5 +1,10 @@
 # Garbage Rotation App — SPEC
 
+> **December 2026:** the week on show now comes from the clock, and the "Mark
+> week complete" button is gone. The "Data model", "Derivation" and "Initial
+> state" sections below, and that button, are superseded by the
+> [addendum](#addendum-december-2026-the-week-comes-from-the-clock) at the end.
+
 A wall-mounted tablet app that replaces two physical artifacts in a Park Slope co-op: (1) a stack of paper cards indicating whose turn it is to do garbage duty, and (2) a printed calendar with hand-circled numbers on Tuesdays and Fridays indicating that week's apartment. The app lives on one Android tablet mounted on a bulletin board in the common hallway.
 
 ## Goals
@@ -196,3 +201,45 @@ src/
 6. The app loads and functions offline.
 7. Installable as a PWA on Android, launches fullscreen from home screen.
 8. Readable from ~2m away in typical hallway lighting.
+
+## Addendum (December 2026): the week comes from the clock
+
+This replaces "Data model", "Derivation", "Initial state" and the "Mark week complete" button described above. The rest of the spec stands.
+
+### What changed and why
+
+The card used to show a week that only moved when someone tapped "Mark week complete". That pointer could run ahead of the calendar (a tap on a Saturday skipped an apartment) or fall behind it, and nothing on screen noticed the date changing. Now:
+
+- The card shows the week the calendar says it is. It changes by itself at midnight between Friday and Saturday, by the tablet's local time. There is no button to advance it.
+- The today marker, the highlighted week and the month on show follow the clock too. The app checks the date every 30 seconds and whenever the tablet wakes. A calendar left on another month returns to the current one the next time the date changes.
+- Whose week it is depends on two things only (`src/lib/rotation.ts`):
+  - the rotation, counted from an anchor ("apartment 7 had the week of Sat 2026-04-11");
+  - a list of one-week swaps, made by tapping the card or a calendar row.
+- A swap changes its own week and no other, whichever months have been looked at. Picking the apartment the rotation gives anyway removes the swap.
+
+### Saved data
+
+`localStorage` key `garbage-app-state-v2`:
+
+```ts
+type State = {
+  version: 2;
+  rotation: number[]; // [1, 2, 3, 4, 5, 7, 8]
+  anchor: { weekStart: string; apartment: number }; // { weekStart: "2026-04-11", apartment: 7 }
+  overrides: Record<string, number>; // week-start ISO date -> apartment, swaps only
+};
+```
+
+A device with nothing saved follows the rotation in the code and stores nothing until someone makes a swap.
+
+### Updating from v1.x
+
+On first run the app reads the old `garbage-app-state` once (`src/lib/migrate.ts`). Every week the old version had stored keeps showing the same apartment; stored weeks that differ from the rotation become swaps. If the stored weeks show the rotation had already shifted, it carries on as the board was showing it. The old "current week" pointer is not carried over. The old key is never written or removed, so going back to an older build finds its data as it left it.
+
+### Changing the rotation later
+
+A tablet that has saved data keeps the rotation and anchor it saved. To change the order or the apartments, change the code and bump the state version with a conversion step.
+
+### Tests
+
+`npm test` also covers the saved-data conversion (`src/lib/migrate.test.ts`), the clock (`src/composables/useClock.test.ts`) and the screen itself (`src/App.test.ts` mounts the app and moves the date). Tests run in the building's time zone, America/New_York, whatever the machine is set to.
