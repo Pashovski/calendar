@@ -26,5 +26,11 @@ export default defineConfig({
   },
   test: {
     globals: true,
+    // The tests gate the deploy, so they must not fail just because the build
+    // machine is slow. The default limit is 5 s per test, and the first test
+    // that loads date-fns spends over a second on that alone even on an idle
+    // machine; slowed down four times, it ran out of time. Real failures are
+    // still reported at once: the limit only matters for a test that hangs.
+    testTimeout: 30_000,
   },
 })
