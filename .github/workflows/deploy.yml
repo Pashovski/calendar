@@ -22,6 +22,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # A failing test stops here, before anything is built or published.
+      - run: npm test -- --run
       - run: npm run build
       - uses: peaceiris/actions-gh-pages@v4
         with:
